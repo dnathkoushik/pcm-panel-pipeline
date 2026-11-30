@@ -2,6 +2,26 @@
 
 [![CI](https://github.com/dnathkoushik/pcm-panel-pipeline/actions/workflows/ci.yml/badge.svg)](https://github.com/dnathkoushik/pcm-panel-pipeline/actions/workflows/ci.yml)
 
+**For software engineers.** The repository is a Python driver (`pcmpipe`) that turns a
+YAML study into finished CFD runs, as follows:
+1. a parametric geometry solver;
+2. headless FreeCAD CAD;
+3. OpenFOAM meshing into three coupled regions;
+4. `chtMultiRegionFoam` with three C++ OpenFOAM plugins written here: a latent-heat source,
+   a buoyancy source and a natural-convection boundary condition;
+5. ParaView and matplotlib post-processing.
+
+Each case gets a folder named by its parameters and a fingerprint of its physics. Re-running
+a study never discards a finished solve or reuses a folder for different physics. Long runs
+stop cleanly at a job time limit and resume (GitHub-hosted runners, SLURM).
+
+CI runs lint and the unit tests on Linux, macOS and Windows. It then builds the
+OpenFOAM + FreeCAD + ParaView image, compiles the plugins and runs three end-to-end smoke
+cases. Each case must pass physical checks: temperatures within the maximum-principle
+bounds, liquid fraction in [0, 1], and every tool finished. The tetrahedral panel's
+melting times agree with the paper within 10 %. The pyramid's are 47–54 % too long, and
+section 6 explains why.
+
 This is an automated, open-source pipeline to design, mesh, simulate and evaluate
 phase change material (PCM) ceiling panels. All physics follows
 **Yang et al., "PCM-based ceiling panels for passive cooling in buildings: A CFD
@@ -178,7 +198,12 @@ make smoke NP=4  # CAD, coarse smoke mesh, 0.6 s of flow, post, plots, then `pcm
 `make test` covers:
 - the geometry against the paper's numbers
 - the latent-heat discretisation against a converged enthalpy solution
-- writing all 39 cases, then running `results` and every plot on synthetic solver output
+- writing every case of every study (61 cases in paper mode, 43 distinct case folders),
+  then running `results` and every plot on synthetic solver output
+- re-run safety: a finished solve is never rebuilt, and a folder is never reused for
+  different physics
+- `pcmpipe check` on synthetic solver output: a good case passes, a drifting cell or an
+  unfinished solve fails
 
 The smoke run tests the OpenFOAM plumbing; 0.6 s of flow is not a physics result. It ends
 with `pcmpipe check`, which fails the run if any of these break (`pcmpipe/checks.py`; run it
@@ -489,9 +514,14 @@ S_U = − A_mush (1 − γ)² / (γ³ + ε) · U          (Eq. 21, applied as a 
 
 ∂(ρE)/∂t is Newton-linearised in T, so the PIMPLE outer correctors converge the latent
 heat. `tests/test_latent_source_1d.py` runs the same scheme in 1D against a fully
-converged enthalpy solution:
-- with 2 outer correctors the liquid fraction matches to 4 decimals, with 0.000 % energy error
-- with 1 corrector the liquid fraction is within 0.7 %
+converged enthalpy solution (measured errors; the tests fail at about 3–4× these):
+- with 2 outer correctors, the shipped setting, the liquid fraction is within 1.4e-5 and
+  the stored energy within 7e-8 (relative)
+- with 1 corrector the liquid fraction is within 0.003
+
+This test runs a Python transcription of the C++ scheme, so it checks the method, not the
+compiled library. The library itself is exercised only by the smoke runs and their
+`pcmpipe check` bounds, which no reference solution backs.
 
 **Kink limiter.** Newton on the piecewise-linear E(T) overshoots when a cell crosses the
 solidus or liquidus in one iteration. With the paper's 7 K band this is harmless. For a
@@ -500,7 +530,8 @@ in the 1D test the stored energy comes out 22.5 % too high. After each energy so
 fvOption (`correct()`) therefore stops an update that would jump across Tsolidus or
 Tliquidus just past the kink, and the next outer corrector re-linearises in the new phase.
 With 3 outer correctors and Δt = 0.5 s the n-octadecane error is 0.0003 in liquid fraction
-and 0.003 % in energy (the `Octadecane` tests); the paper case is unchanged.
+and 0.003 % in energy (the `Octadecane` tests, which fail above 0.001 and 0.01 %); the
+paper case is unchanged.
 `kinkLimiter false;` in `constant/pcm/fvOptions` switches it off.
 
 The excess conductivity is zero on the interface faces, so the coupled heat flux uses

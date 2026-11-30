@@ -190,16 +190,31 @@ class LatentSource(unittest.TestCase):
         exact = CPS * (TS - T1) + 0.5 * (CPS + CPL) * (TL - TS) + CPL * (T2 - TL) + LAT
         self.assertAlmostEqual(float(H(T2) - H(T1)), exact, places=6)
 
+    # Bounds are ~3-4x the errors measured with numpy 1.26 (2026-11-30), so a change
+    # in the scheme shows up here; README section 4 quotes the measured values.
+    #   n_outer: (max liquid-fraction error, relative stored-energy error)
+    BOUNDS = {1: (4e-3, 5e-5),         # measured 2.5e-3, 1.5e-5
+              2: (5e-5, 3e-7),         # measured 1.4e-5, 6.8e-8 (shipped: nOuterCorrectors 2)
+              3: (1e-6, 1e-10)}        # measured 3.5e-7, 2.6e-12
+
     def test_fvoption_matches_converged_enthalpy_method(self):
         ref = run_reference()
-        fvo = run_fvoption(n_outer=3)
-        self.assertLess(np.abs(fvo[:, 1] - ref[:, 1]).max(), 0.01)        # liquid fraction
-        self.assertLess(abs(fvo[-1, 2] - ref[-1, 2]) / ref[-1, 2], 0.005)  # stored energy
+        for n_outer, (d_gamma, d_energy) in self.BOUNDS.items():
+            with self.subTest(n_outer=n_outer):
+                fvo = run_fvoption(n_outer=n_outer)
+                self.assertLess(np.abs(fvo[:, 1] - ref[:, 1]).max(), d_gamma)
+                self.assertLess(abs(fvo[-1, 2] - ref[-1, 2]) / ref[-1, 2], d_energy)
 
-    def test_single_outer_corrector_still_close(self):
-        ref = run_reference(t_end=1800.0)
-        fvo = run_fvoption(t_end=1800.0, n_outer=1)
-        self.assertLess(np.abs(fvo[:, 1] - ref[:, 1]).max(), 0.03)
+    def test_shipped_settings_are_the_tested_ones(self):
+        # the paper's PCM ships with 2 outer correctors, n-octadecane with 3 at dt <= 0.5 s
+        import yaml
+        cfg = os.path.join(os.path.dirname(__file__), "..", "config")
+        with open(os.path.join(cfg, "physics.yaml")) as f:
+            self.assertEqual(yaml.safe_load(f)["solver"]["nOuterCorrectors"], 2)
+        with open(os.path.join(cfg, "materials.yaml")) as f:
+            octa = yaml.safe_load(f)["n_octadecane"]["solver"]
+        self.assertEqual(octa["nOuterCorrectors"], 3)
+        self.assertLessEqual(octa["maxDeltaT"], 0.5)
 
     def test_limiter_inactive_in_the_band(self):
         T0 = np.array([TS + 1.0, TS + 3.0, TL + 2.0, TS - 2.0])
@@ -221,13 +236,13 @@ class Octadecane(unittest.TestCase):
 
     def test_limiter_matches_reference(self):
         fvo = self._run(dt=0.5, n_outer=3)
-        self.assertLess(np.abs(fvo[:, 1] - self.ref[:, 1]).max(), 0.05)
-        self.assertLess(abs(fvo[-1, 2] - self.ref[-1, 2]) / self.ref[-1, 2], 0.005)
+        self.assertLess(np.abs(fvo[:, 1] - self.ref[:, 1]).max(), 1e-3)                 # measured 3.1e-4
+        self.assertLess(abs(fvo[-1, 2] - self.ref[-1, 2]) / self.ref[-1, 2], 1e-4)     # measured 3.4e-5
 
     def test_plain_newton_fails(self):
         # documents why the limiter exists: without it the stored energy is badly wrong
         fvo = self._run(dt=0.5, n_outer=3, limiter=False)
-        self.assertGreater(abs(fvo[-1, 2] - self.ref[-1, 2]) / self.ref[-1, 2], 0.05)
+        self.assertGreater((fvo[-1, 2] - self.ref[-1, 2]) / self.ref[-1, 2], 0.2)      # measured +22.5 %
 
 
 if __name__ == "__main__":
