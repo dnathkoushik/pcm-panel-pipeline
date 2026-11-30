@@ -79,7 +79,6 @@ def main():
     os.makedirs(out, exist_ok=True)
     s = meta["slab_m"]
     Lx, H = s["Lx"], s["H"]
-    area = meta["face_area_m2"]
     t_end = meta["time"]["end_time_s"]
     clock0 = meta["time"].get("start_clock_h", 0.0)
     cy = meta["body"]["centre"][1] if pcm else 0.0
@@ -91,7 +90,6 @@ def main():
     if not times:
         raise SystemExit(f"no field snapshots on the analysed day in {cfoam}")
 
-    regions = ["concrete", "pcm"] if pcm else ["concrete"]
     rd_c = reader(cfoam, blocks(probe, "concrete", "internalMesh"), ["T"])
     sl_c = Calculator(Input=plane_slice(rd_c, origin), ResultArrayName="T_C", Function="T-273.15",
                       AttributeType="Cell Data")

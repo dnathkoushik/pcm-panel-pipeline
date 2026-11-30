@@ -73,7 +73,8 @@ pcm_panel_pipeline/
 │   └── run_all_studies.sh
 ├── Dockerfile, docker/entrypoint.sh   # OpenFOAM + FreeCAD + ParaView image
 ├── Makefile                  # make test | smoke | study | docker-*
-├── .github/workflows/ci.yml  # tests on Linux/macOS/Windows + Docker smoke run
+├── ruff.toml, LICENSE
+├── .github/workflows/ci.yml  # lint, tests on Linux/macOS/Windows, Docker smoke runs + checks
 ├── .github/workflows/long-run.yml  # full-length screening runs on GitHub's servers
 ├── docs/figures/             # figures kept in the repository (see its README)
 └── runs/                     # created at run time: one folder per case + _figures/
@@ -599,3 +600,9 @@ and a thin shell the shell resistance is missing, about 5 % of the air-side resi
   between releases; `solverInfo` logs the residuals.
 - The paper's hanging-distance study (Sec. 4.4) is not included.
 - Native macOS (OpenFOAM.app, Apple Clang) is not covered by CI; Docker is.
+
+## License
+
+MIT (see `LICENSE`). The fvOptions and the boundary condition in `openfoam/src/` are
+compiled against OpenFOAM, which is GPL-3.0, so a built `libpcmEnthalpyPorosity.so` is
+distributed under GPL-3.0 terms.

@@ -156,7 +156,7 @@ def main(argv=None):
                         "normalised_rate_g_min_L")}))
                 elif s == "post":
                     pv_post(c, a.dry_run)
-        except Exception as e:   # noqa: BLE001
+        except Exception:   # noqa: BLE001
             failed.append(c["id"])
             traceback.print_exc()
             if not a.keep_going:

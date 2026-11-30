@@ -1,0 +1,10 @@
+# Lint settings for `ruff check .` (the lint job in .github/workflows/ci.yml).
+# Ruff's default rules: pyflakes (undefined names, unused imports and variables)
+# and the pycodestyle errors.
+target-version = "py310"
+line-length = 110
+
+[lint]
+# E741 flags one-letter names such as I and O. Here they are physics notation
+# (I = irradiance, O = origin) and stay.
+ignore = ["E741"]

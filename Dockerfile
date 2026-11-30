@@ -34,9 +34,13 @@ RUN apt-get update \
 # Ubuntu's `paraview` package is the GUI; pvpython (the ParaView Python
 # interpreter that runs post/pv_*.py) comes with python3-paraview
 
-# Let any host uid (docker run --user) get a passwd entry; Open MPI and
-# OpenFOAM look the user up.
-RUN chmod 666 /etc/passwd
+# Any host uid (docker run --user) needs a passwd entry: Open MPI and OpenFOAM
+# look the user up. The entry point adds one through nss_wrapper, so
+# /etc/passwd stays root-owned and read-only (a writable one would let any
+# user add a uid-0 account and `su` to it).
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends libnss-wrapper \
+ && rm -rf /var/lib/apt/lists/*
 COPY docker/entrypoint.sh /usr/local/bin/pcm-entrypoint
 RUN chmod 755 /usr/local/bin/pcm-entrypoint
 

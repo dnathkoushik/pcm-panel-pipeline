@@ -4,7 +4,11 @@
 export HOME="${HOME:-/tmp/home}"
 mkdir -p "$HOME" 2>/dev/null || { export HOME=/tmp/home; mkdir -p "$HOME"; }
 if ! whoami >/dev/null 2>&1; then
-    echo "pcm:x:$(id -u):$(id -g):pcm:${HOME}:/bin/bash" >> /etc/passwd
+    # This uid has no passwd entry: serve one through nss_wrapper (LD_PRELOAD,
+    # inherited by mpirun's processes) instead of editing /etc/passwd.
+    export NSS_WRAPPER_PASSWD="$HOME/.nss_passwd" NSS_WRAPPER_GROUP=/etc/group
+    { cat /etc/passwd; echo "pcm:x:$(id -u):$(id -g):pcm:${HOME}:/bin/bash"; } > "$NSS_WRAPPER_PASSWD"
+    export LD_PRELOAD="libnss_wrapper.so${LD_PRELOAD:+:$LD_PRELOAD}"
 fi
 export USER="$(whoami)"
 
