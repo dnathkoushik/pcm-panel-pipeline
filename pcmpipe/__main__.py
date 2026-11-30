@@ -1,9 +1,11 @@
 """Command line:  python -m pcmpipe <step> --study <name> [options]
 
-Steps: list | cad | mesh | setup | run | results | post | plots | loads | all
+Steps: list | cad | mesh | setup | run | results | post | plots | loads | check | all
 
   loads   write only the roof boundary-condition profile (CSV + PNG) of each case
           (needs no OpenFOAM; cases without a loads scenario are skipped)
+  check   check solved cases: every tool ended, meshes valid, solver finished,
+          temperatures within their physical bounds, liquid fraction in [0, 1]
 
 Any configuration key can be overridden for one call, e.g. on a 16 GB laptop:
   python3 -m pcmpipe all --study octadecane_roof --mode screening --np 4 \\
@@ -25,7 +27,7 @@ import subprocess
 import sys
 import traceback
 
-from . import cad, case_setup, config, foam, loads, mesh, results, run
+from . import cad, case_setup, checks, config, foam, loads, mesh, results, run
 
 POST_DIR = os.path.join(config.ROOT, "post")
 
@@ -78,7 +80,7 @@ def main(argv=None):
     ap = argparse.ArgumentParser(prog="pcmpipe", description=__doc__,
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("step", choices=["list", "cad", "mesh", "setup", "run", "results",
-                                     "post", "plots", "loads", "all"])
+                                     "post", "plots", "loads", "check", "all"])
     ap.add_argument("--study", default="validation", help="study name from config/studies.yaml")
     ap.add_argument("--mode", default="paper", choices=config.mode_names(),
                     help="paper: resolved shell (Sec. 3); screening: thin shell, coarse mesh")
@@ -119,6 +121,16 @@ def main(argv=None):
             else:
                 print(f"=== {c['id']}: loads: none (paper set-up, delta_T = {c['delta_T']:g} K)")
         return 0
+
+    if a.step == "check":
+        bad = 0
+        for c in cases:
+            problems = checks.check_case(c)
+            print(f"=== {c['id']}: {'FAILED' if problems else 'all checks passed'}")
+            for p in problems:
+                print(f"  - {p}")
+            bad += bool(problems)
+        return 1 if bad else 0
 
     steps = ["cad", "mesh", "setup", "run", "results", "post"] if a.step == "all" else [a.step]
     failed = []

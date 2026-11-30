@@ -7,6 +7,7 @@ outputs. Runs on Linux, macOS and Windows.
 """
 import json
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -162,9 +163,8 @@ class OfflinePipeline(unittest.TestCase):
         self.assertEqual(len(header), 4)          # time + pyramid, tetrahedron, hemisphere
 
 
-class CaseFolderSafety(unittest.TestCase):
-    """A case folder is never silently reused for other physics, and solver output
-    is never thrown away without --force."""
+class SmokeCaseFolder(unittest.TestCase):
+    """Helpers for tests on the smoke case in a temporary runs folder."""
 
     CASE = "pyr_V250_r50_t1_g0_dT20_smoke"
 
@@ -191,6 +191,11 @@ class CaseFolderSafety(unittest.TestCase):
             text = f.read()
         with open(ctrl, "w") as f:
             f.write(text.replace("stopAt          endTime;", f"stopAt          {stop_at};"))
+
+
+class CaseFolderSafety(SmokeCaseFolder):
+    """A case folder is never silently reused for other physics, and solver output
+    is never thrown away without --force."""
 
     def test_changed_physics_needs_a_new_folder_or_force(self):
         self.pcmpipe("setup", "--study", "smoke")
@@ -225,8 +230,43 @@ class CaseFolderSafety(unittest.TestCase):
                 self.assertIn("continuing the solver", out)
                 self.assertIn("- run\n", out)
                 self.assertNotIn("- mesh\n", out)
-                import shutil
                 shutil.rmtree(os.path.join(self.case, "0.6"))
+
+
+class SolvedCaseChecks(SmokeCaseFolder):
+    """`pcmpipe check` on fake solver output in OpenFOAM's file layout."""
+
+    MINMAX = ("# Field minima and maxima\n"
+              "# Time\tfield\tmin\tlocation(min)\tprocessor\tmax\tlocation(max)\tprocessor\n"
+              "0.3\tT\t{lo}\t(-0.03 -0.03 -0.03)\t0\t279.4\t(-0.05 0.05 -0.01)\t1\n"
+              "0.3\tmag(U)\t0\t(-0.03 -0.03 0)\t0\t3e-08\t(-0.05 -0.04 -0.0009)\t0\n")
+
+    def solved(self, t_min="278.149999", end=True):
+        self.pcmpipe("setup", "--study", "smoke")
+        fake_function_objects(os.path.dirname(self.case), 300.0)
+        self.fake_solution(ended=end)
+        for name, text in (("blockMesh", "End\n"), ("checkMesh.pcm", "Mesh OK.\n\nEnd\n")):
+            with open(os.path.join(self.case, f"log.{name}"), "w") as f:
+                f.write(text)
+        d = os.path.join(self.case, "postProcessing", "pcm", "pcmTMinMax", "0")
+        os.makedirs(d)
+        with open(os.path.join(d, "fieldMinMax.dat"), "w") as f:
+            f.write(self.MINMAX.format(lo=t_min))
+
+    def test_good_case_passes(self):
+        self.solved()
+        self.assertIn("all checks passed", self.pcmpipe("check", "--study", "smoke"))
+
+    def test_drifting_pcm_cell_fails(self):     # the Boussinesq bug: 260.9 K from 278.15 K
+        self.solved(t_min="260.9")
+        out = self.pcmpipe("check", "--study", "smoke", ok=False)
+        self.assertIn("pcmTMinMax: T in [260.900, 279.400] K at t = 0.3 s", out)
+
+    def test_unfinished_solver_fails(self):
+        self.solved(end=False)
+        out = self.pcmpipe("check", "--study", "smoke", ok=False)
+        self.assertIn("log.chtMultiRegionFoam has no `End` line", out)
+        self.assertIn("the solver did not finish", out)
 
 
 if __name__ == "__main__":

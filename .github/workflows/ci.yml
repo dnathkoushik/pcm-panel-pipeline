@@ -52,12 +52,11 @@ jobs:
       - name: Smoke run, n-octadecane under a Kharagpur roof (screening mode)
         if: success() || failure()
         run: scripts/docker_run.sh make smoke NP=2 MODE=screening SMOKE=smoke_roof
-      # ~1.2 M cells on 2 cores: about a minute per time step, so this cannot reach
-      # the smoke end time here. It runs last, capped, and only its log is checked.
-      - name: Smoke run, paper mode (resolved shell, capped at 40 min)
+      # Resolved 1 mm shell, ~0.95 M cells on 2 cores: about 15 min for CAD, mesh and
+      # 0.6 s of flow. Gating like the others; the cap only stops a hung run.
+      - name: Smoke run, paper mode (resolved shell)
         if: success() || failure()
         timeout-minutes: 40
-        continue-on-error: true
         run: scripts/docker_run.sh make smoke NP=2 MODE=paper
       - name: Upload logs and figures
         if: always()

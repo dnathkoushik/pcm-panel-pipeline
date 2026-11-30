@@ -171,7 +171,7 @@ Values may include arguments, e.g. `PCMPIPE_MPIRUN="mpirun --oversubscribe"`.
 
 ```bash
 make test        # = python3 -m unittest discover -s tests -v   (~40 s, no OpenFOAM needed)
-make smoke NP=4  # CAD, coarse smoke mesh, 2 simulated minutes, post, plots
+make smoke NP=4  # CAD, coarse smoke mesh, 0.6 s of flow, post, plots, then `pcmpipe check`
 ```
 
 `make test` covers:
@@ -179,11 +179,16 @@ make smoke NP=4  # CAD, coarse smoke mesh, 2 simulated minutes, post, plots
 - the latent-heat discretisation against a converged enthalpy solution
 - writing all 39 cases, then running `results` and every plot on synthetic solver output
 
-The smoke run checks the OpenFOAM plumbing; it is not physics. Inspect it before launching
-long runs:
-- `runs/pyr_V250_r50_t1_g0_dT20_smoke/case/log.*`: every application should end with `End`.
-- `log.checkMesh.{air,shell,pcm}` should show three regions.
-- The `chtMultiRegionFoam` log should print `pcmEnthalpyPorositySource: ... initial liquid fraction 0`.
+The smoke run tests the OpenFOAM plumbing; 0.6 s of flow is not a physics result. It ends
+with `pcmpipe check`, which fails the run if any of these break (`pcmpipe/checks.py`; run it
+on any solved study with `python3 -m pcmpipe check --study <name>`):
+- every application in `runs/<case>/case/log.*` printed `End`, and checkMesh reported
+  `Mesh OK.` for every region;
+- the solver finished, rather than crashing or being stopped early;
+- every region's temperature (`fieldMinMax` function objects) stays within 0.05 K of the
+  range spanned by the initial and imposed temperatures. With no heat sources this is the
+  maximum principle; the PCM-cell drift fixed in 69ac77c broke it by 17 K;
+- the liquid fraction stays in [0, 1], volume-averaged and at the probes.
 
 Every push runs the same checks on GitHub Actions (`.github/workflows/ci.yml`). The logs,
 STLs, contour images and figures of the CI smoke run can be downloaded as the
@@ -535,8 +540,9 @@ The paper does not give these values. Each one is a single line to change.
 - All three smoke runs go end to end (CAD, mesh, 0.6 s of `chtMultiRegionFoam`, results,
   pvpython figures, plots): paper mode (16 min on 2 cores), screening mode (1.5 min) and the
   n-octadecane Kharagpur-roof screening run (`uniformFixedValue` tables and
-  `externalWallHeatFluxTemperature` accepted). In all three the PCM minimum stays exactly at
-  its initial temperature (`postProcessing/pcm/pcmTMinMax`).
+  `externalWallHeatFluxTemperature` accepted). All three must pass `pcmpipe check`,
+  including the temperature bounds. The PCM minimum stays at its initial temperature
+  (`postProcessing/pcm/pcmTMinMax`).
 
 **Fixed (kept here because earlier results are affected):** single PCM cells used to drift
 below every temperature around them. In the screening smoke run (paper PCM, ΔT = 20 K) one
