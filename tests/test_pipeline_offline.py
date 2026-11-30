@@ -162,5 +162,72 @@ class OfflinePipeline(unittest.TestCase):
         self.assertEqual(len(header), 4)          # time + pyramid, tetrahedron, hemisphere
 
 
+class CaseFolderSafety(unittest.TestCase):
+    """A case folder is never silently reused for other physics, and solver output
+    is never thrown away without --force."""
+
+    CASE = "pyr_V250_r50_t1_g0_dT20_smoke"
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.env = dict(os.environ, PCMPIPE_RUNS_DIR=self.tmp.name, MPLBACKEND="Agg")
+        self.case = os.path.join(self.tmp.name, self.CASE, "case")
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def pcmpipe(self, *args, ok=True):
+        r = subprocess.run([sys.executable, "-m", "pcmpipe", *args], cwd=ROOT, env=self.env,
+                           capture_output=True, text=True)
+        self.assertEqual(r.returncode == 0, ok, msg=f"pcmpipe {' '.join(args)}\n{r.stdout}\n{r.stderr}")
+        return r.stdout + r.stderr
+
+    def fake_solution(self, stop_at="endTime", ended=True):
+        os.makedirs(os.path.join(self.case, "0.6", "pcm"))
+        with open(os.path.join(self.case, "log.chtMultiRegionFoam"), "w") as f:
+            f.write("Time = 0.6\n\n" + ("End\n\nFinalising parallel run\n" if ended else ""))
+        ctrl = os.path.join(self.case, "system", "controlDict")
+        with open(ctrl) as f:
+            text = f.read()
+        with open(ctrl, "w") as f:
+            f.write(text.replace("stopAt          endTime;", f"stopAt          {stop_at};"))
+
+    def test_changed_physics_needs_a_new_folder_or_force(self):
+        self.pcmpipe("setup", "--study", "smoke")
+        out = self.pcmpipe("setup", "--study", "smoke", "--set", "physics.pcm.mu=0.01", ok=False)
+        self.assertIn("different configuration (physics.pcm.mu)", out)
+        self.pcmpipe("setup", "--study", "smoke", "--set", "physics.pcm.mu=0.01",
+                     "--set", "id_suffix=visc")
+        self.assertTrue(os.path.isdir(os.path.join(self.tmp.name, self.CASE + "_visc")))
+        self.pcmpipe("setup", "--study", "smoke", "--set", "physics.pcm.mu=0.01", "--force")
+        # run and post settings do not change the solution
+        self.pcmpipe("setup", "--study", "smoke", "--set", "physics.pcm.mu=0.01",
+                     "--set", "run.write_interval_min=0.01", "--set", "post.contour_times_min=[0.01]")
+
+    def test_finished_case_is_not_rebuilt(self):
+        self.pcmpipe("setup", "--study", "smoke")
+        self.fake_solution()
+        out = self.pcmpipe("all", "--study", "smoke", "--dry-run")
+        self.assertIn("solver already finished (t = 0.6 s)", out)
+        for step in ("- cad", "- mesh", "- setup", "- run"):
+            self.assertNotIn(step + "\n", out)
+        self.assertIn("- post", out)
+        for step in ("cad", "mesh", "setup"):
+            self.assertIn("would overwrite it", self.pcmpipe(step, "--study", "smoke", "--dry-run", ok=False))
+        self.assertIn("- mesh", self.pcmpipe("mesh", "--study", "smoke", "--dry-run", "--force"))
+
+    def test_unfinished_case_is_continued(self):
+        self.pcmpipe("setup", "--study", "smoke")
+        for stop_at, ended in (("writeNow", True), ("endTime", False)):   # budget stop, crash
+            with self.subTest(stop_at=stop_at, ended=ended):
+                self.fake_solution(stop_at, ended)
+                out = self.pcmpipe("all", "--study", "smoke", "--dry-run")
+                self.assertIn("continuing the solver", out)
+                self.assertIn("- run\n", out)
+                self.assertNotIn("- mesh\n", out)
+                import shutil
+                shutil.rmtree(os.path.join(self.case, "0.6"))
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

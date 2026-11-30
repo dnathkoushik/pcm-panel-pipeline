@@ -8,8 +8,13 @@ Steps: list | cad | mesh | setup | run | results | post | plots | loads | all
 Any configuration key can be overridden for one call, e.g. on a 16 GB laptop:
   python3 -m pcmpipe all --study octadecane_roof --mode screening --np 4 \\
       --set "mesh.wall_layer_passes={air: 0, pcm: 0}" --set run.max_end_time_min=600
---set does not change the case folder name: use it for settings that do not
-change the physics, or remove the old runs/<case> first.
+--set does not change the case folder name. If it changes the physics of a case
+whose folder already exists, pcmpipe stops and lists the changed keys: add
+--set id_suffix=NAME for a separate folder, or pass --force to overwrite it.
+
+A case that already has solver output is never rebuilt without --force: `all`
+skips to `results` and `post` once the solver has finished, and otherwise
+continues the solver from its last written time.
 """
 from __future__ import annotations
 
@@ -37,6 +42,38 @@ def pv_post(case: dict, dry: bool):
             subprocess.run(cmd, check=True)
 
 
+def check_folder(case: dict, force: bool):
+    """Refuse to reuse a case folder that was made with a different configuration."""
+    prev = config.saved_case(case)
+    if force or not prev or prev.get("fingerprint") in (None, case["fingerprint"]):
+        return
+    changed = config.config_changes(prev, case)
+    raise RuntimeError(
+        f"runs/{case['id']} was made with a different configuration "
+        f"({', '.join(changed[:8]) or 'see case.json'}{', ...' if len(changed) > 8 else ''}). "
+        "Add --set id_suffix=NAME to use a separate folder, or --force to overwrite it.")
+
+
+def plan_steps(case: dict, steps: list[str], step: str, force: bool) -> list[str]:
+    """Never throw away solver output unless --force: hours of compute live in it."""
+    times = run.written_times(case)
+    if force or not times:
+        return steps
+    if step == "all":
+        if run.solver_finished(case):
+            print(f"  solver already finished (t = {times[-1]:g} s): results and post only; "
+                  "--force rebuilds the case")
+            return ["results", "post"]
+        print(f"  solver output up to t = {times[-1]:g} s: continuing the solver; "
+              "--force rebuilds the case")
+        return ["run", "results", "post"]
+    if step in ("cad", "mesh", "setup"):
+        raise RuntimeError(
+            f"runs/{case['id']} has solver output up to t = {times[-1]:g} s and `{step}` would "
+            "overwrite it. Pass --force to rebuild it, or --set id_suffix=NAME for a new folder.")
+    return steps
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(prog="pcmpipe", description=__doc__,
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -50,6 +87,9 @@ def main(argv=None):
     ap.add_argument("--np-mesh", type=int, default=1, help="MPI ranks for snappyHexMesh")
     ap.add_argument("--dry-run", action="store_true", help="write files, print commands only")
     ap.add_argument("--keep-going", action="store_true", help="continue after a failed case")
+    ap.add_argument("--force", action="store_true",
+                    help="rebuild cases that have solver output, and overwrite a case folder "
+                         "that was made with a different configuration")
     ap.add_argument("--set", action="append", default=[], metavar="KEY=VALUE",
                     help="override a config key (dotted path, YAML value); repeatable")
     a = ap.parse_args(argv)
@@ -84,9 +124,10 @@ def main(argv=None):
     failed = []
     for c in cases:
         print(f"=== {c['id']} ({a.study}, {a.mode} mode) ===")
-        config.save_case(c)
         try:
-            for s in steps:
+            check_folder(c, a.force)
+            config.save_case(c)
+            for s in plan_steps(c, steps, a.step, a.force):
                 print(f"- {s}")
                 if s == "cad":
                     cad.build(c, dry=a.dry_run)

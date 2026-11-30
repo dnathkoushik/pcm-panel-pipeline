@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import copy
+import hashlib
 import itertools
 import json
 import os
@@ -104,7 +105,63 @@ def resolve(case: dict) -> dict:
         air["beta"] = 1.0 / air["T_ref"]
     case["id"] = case_id(case)
     case["dir"] = os.path.join(RUNS_DIR, case["id"])
+    case["fingerprint"] = fingerprint(case)
     return case
+
+
+# Top-level keys that do not change what a case computes: when and how it runs,
+# post-processing, which study listed it, where the tools are, and derived names.
+# Everything else (panel, physics, model, mesh, loads, material) is in the fingerprint.
+_NOT_PHYSICS = ("run", "post", "tools", "study", "mode", "modes", "id", "dir", "id_suffix",
+                "fingerprint")
+
+
+def _numbers_as_float(x):
+    """250 and 250.0 are the same volume: compare numbers by value, not by type."""
+    if isinstance(x, dict):
+        return {k: _numbers_as_float(v) for k, v in x.items()}
+    if isinstance(x, list):
+        return [_numbers_as_float(v) for v in x]
+    if isinstance(x, int) and not isinstance(x, bool):
+        return float(x)
+    return x
+
+
+def _physics_view(case: dict) -> dict:
+    view = {k: v for k, v in case.items() if k not in _NOT_PHYSICS}
+    if "mesh" in view:            # only the active preset matters, not the whole table
+        view["mesh"] = {k: v for k, v in view["mesh"].items() if k != "presets"}
+    return _numbers_as_float(json.loads(json.dumps(view, sort_keys=True, default=str)))
+
+
+def fingerprint(case: dict) -> str:
+    """Hash of every setting that changes the solution (see _NOT_PHYSICS)."""
+    blob = json.dumps(_physics_view(case), sort_keys=True)
+    return hashlib.sha256(blob.encode()).hexdigest()[:16]
+
+
+def _flatten(d, prefix=""):
+    if isinstance(d, dict):
+        out = {}
+        for k, v in d.items():
+            out.update(_flatten(v, f"{prefix}{k}."))
+        return out
+    return {prefix[:-1]: d}
+
+
+def config_changes(old: dict, new: dict) -> list[str]:
+    """Dotted keys whose values differ between two cases, ignoring _NOT_PHYSICS."""
+    a, b = _flatten(_physics_view(old)), _flatten(_physics_view(new))
+    return sorted(k for k in a.keys() | b.keys() if a.get(k) != b.get(k))
+
+
+def saved_case(case: dict) -> dict | None:
+    """case.json from an earlier call for this case folder, if there is one."""
+    path = os.path.join(case["dir"], "case.json")
+    if not os.path.exists(path):
+        return None
+    with open(path) as f:
+        return json.load(f)
 
 
 def base_case() -> dict:

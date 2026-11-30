@@ -209,6 +209,16 @@ python3 -m pcmpipe all --study validation --np 8 --np-mesh 8
 Run `setup` after `mesh`, because `mesh` recreates the case folder. Use `--dry-run` to
 write the dictionaries and print the commands without running OpenFOAM.
 
+**Re-running a study never throws away a solve.** A case with solver output is not rebuilt
+without `--force`. Instead, `all` goes straight to `results` and `post` if the solver
+finished. If the solver was stopped or crashed, `all` continues it from the last written
+time, keeping the earlier log as `log.chtMultiRegionFoam.<n>`. `cad`, `mesh` and `setup`
+refuse to overwrite such a case.
+
+`--set` does not change the folder name. If it changes the physics of a case that already
+has a folder, `pcmpipe` stops and names the changed keys. Add `--set id_suffix=NAME` to use
+a separate folder. Settings under `run` and `post` don't count as physics.
+
 ### Two modes: screening and paper
 
 The 1 mm ABS shell needs ~0.5 mm cells to resolve. Those cells cap the time step at

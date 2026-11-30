@@ -21,7 +21,7 @@ lib:  ## compile the PCM fvOption library (OpenFOAM env required)
 	./openfoam/Allwmake
 
 smoke: lib  ## short plumbing run: CAD, mesh, solve, post, plots (SMOKE=smoke_roof: roof loads)
-	$(PYTHON) -m pcmpipe all --study $(SMOKE) --mode $(MODE) --np $(NP) --np-mesh $(NP)
+	$(PYTHON) -m pcmpipe all --study $(SMOKE) --mode $(MODE) --np $(NP) --np-mesh $(NP) --force
 
 study: lib  ## full study, e.g. make study STUDY=volume MODE=screening NP=8
 	$(PYTHON) -m pcmpipe all --study $(STUDY) --mode $(MODE) --np $(NP) --np-mesh $(NP) --keep-going
